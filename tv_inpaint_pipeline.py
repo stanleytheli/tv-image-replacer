@@ -94,73 +94,88 @@ def tv_inpaint(input_image_path, reference_image_path, output_image_path, verbos
     log(f"Florence took {time.time() - start_time:.2f}s")
     log(f"Florence result: {florence_result}")
 
-    # Get bbox (Florence returns corner x,y,w,h) and convert to center coords
-
-    tvs_found = len(florence_result['results']['bboxes'])
+    # Get bboxes (Florence returns corner x,y,w,h)
+    bboxes = florence_result['results']['bboxes']
+    tvs_found = len(bboxes)
+    
     if tvs_found == 0:
         log("No TV screens found in the image")
         return None
     
-    bbox_xywh = florence_result['results']['bboxes'][0]
-    log(f"TV bbox (corner coords from Florence): {bbox_xywh}")
-    bbox = xywh_to_cxcywh(bbox_xywh)
-    log(f"TV bbox (center coords): {bbox}")
+    log(f"Found {tvs_found} TV screen(s)")
 
-    # ============ Step 3: Scale up bbox and crop full-res region from original image ============
-    log("=" * 50)
-    log("Step 3: Scaling up bbox and cropping full-res region from original image...")
-
-    # Scale up bbox to original image coordinates
-    bbox_original = scale_bbox(bbox, upsizing_factor)
-    log(f"TV bbox (original scale): {bbox_original}")
-
-    # Expand bbox on the original image
-    expanded_cx, expanded_cy, expanded_w, expanded_h = expand_bbox(
-        bbox_original, BBOX_EXPANSION_FACTOR, orig_width, orig_height
-    )
-    log(f"Expanded region (original scale): cx={expanded_cx}, cy={expanded_cy}, w={expanded_w}, h={expanded_h}")
-
-    # Crop from the original image (in memory)
-    region_img = crop_region_pil(original_img, expanded_cx, expanded_cy, expanded_w, expanded_h, verbose=verbose)
-
-    # ============ Step 4: Nano Banana (Gemini image editing) ============
-    log("=" * 50)
-    log("Step 4: Running Gemini Nano Banana...")
-
+    # Initialize Gemini client once
     client = genai.Client()
+    
+    # Working image that accumulates all edits
+    working_img = original_img.copy()
 
-    start_time = time.time()
+    # ============ Step 3-5: Process each TV ============
+    for i, bbox_xywh in enumerate(bboxes):
+        log("=" * 50)
+        log(f"Processing TV {i + 1}/{tvs_found}...")
+        
+        # Convert to center coords
+        log(f"TV bbox (corner coords from Florence): {bbox_xywh}")
+        bbox = xywh_to_cxcywh(bbox_xywh)
+        log(f"TV bbox (center coords): {bbox}")
 
-    response = client.models.generate_content(
-        model="gemini-3.1-flash-image-preview",
-        contents=[
-            "Edit this image so the TV screen displays the content from the reference image. Do NOT edit anything on the TV frame or the surroundig area.",
-            region_img,
-            "Reference image to display on the TV screen:",
-            reference_img,
-        ],
-        config=types.GenerateContentConfig(
-            response_modalities=["TEXT", "IMAGE"],
-        ),
-    )
+        # Scale up bbox to original image coordinates
+        bbox_original = scale_bbox(bbox, upsizing_factor)
+        log(f"TV bbox (original scale): {bbox_original}")
 
-    log(f"Nano Banana took {time.time() - start_time:.2f}s")
+        # Expand bbox on the original image
+        expanded_cx, expanded_cy, expanded_w, expanded_h = expand_bbox(
+            bbox_original, BBOX_EXPANSION_FACTOR, orig_width, orig_height
+        )
+        log(f"Expanded region: cx={expanded_cx}, cy={expanded_cy}, w={expanded_w}, h={expanded_h}")
 
-    # Extract the generated image (keep in memory)
-    inpaint_result_img = None
-    for part in response.candidates[0].content.parts:
-        if part.inline_data is not None:
-            inpaint_result_img = Image.open(io.BytesIO(part.inline_data.data))
-            log(f"Inpaint result size: {inpaint_result_img.size}")
-            break
+        # Crop from the WORKING image (includes previous edits)
+        region_img = crop_region_pil(working_img, expanded_cx, expanded_cy, expanded_w, expanded_h, verbose=verbose)
 
-    # ============ Step 5: Paste edited region back into original full-scale image ============
+        # Run Gemini Nano Banana
+        log(f"Running Gemini Nano Banana for TV {i + 1}...")
+        start_time = time.time()
+
+        response = client.models.generate_content(
+            model="gemini-3.1-flash-image-preview",
+            contents=[
+                "Edit this image so the TV screen displays the content from the reference image. Do NOT edit anything on the TV frame or the surroundig area.",
+                region_img,
+                "Reference image to display on the TV screen:",
+                reference_img,
+            ],
+            config=types.GenerateContentConfig(
+                response_modalities=["TEXT", "IMAGE"],
+            ),
+        )
+
+        log(f"Nano Banana took {time.time() - start_time:.2f}s")
+
+        # Extract the generated image
+        inpaint_result_img = None
+        try:
+            if response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
+                for part in response.candidates[0].content.parts:
+                    if part.inline_data is not None:
+                        inpaint_result_img = Image.open(io.BytesIO(part.inline_data.data))
+                        log(f"Inpaint result size: {inpaint_result_img.size}")
+                        break
+        except (IndexError, AttributeError) as e:
+            log(f"Error extracting image from Gemini response: {e}")
+
+        if inpaint_result_img is None:
+            log(f"Warning: Gemini did not return an image for TV {i + 1}, skipping...")
+            continue
+
+        # Paste edited region back into working image
+        working_img = paste_region_pil(working_img, inpaint_result_img, expanded_cx, expanded_cy, expanded_w, expanded_h, verbose=verbose)
+        log(f"TV {i + 1}/{tvs_found} complete")
+
+    # Save final result
     log("=" * 50)
-    log("Step 5: Pasting edited region back into original image...")
-
-    # Paste in memory and save final result
-    final_img = paste_region_pil(original_img, inpaint_result_img, expanded_cx, expanded_cy, expanded_w, expanded_h, verbose=verbose)
-    final_img.save(output_image_path)
+    log("Saving final result...")
+    working_img.save(output_image_path)
     log(f"Final result saved to: {output_image_path}")
 
     log("=" * 50)
@@ -171,7 +186,7 @@ def tv_inpaint(input_image_path, reference_image_path, output_image_path, verbos
 
 if __name__ == "__main__":
     # Example usage
-    image_name = "1001_src"
+    image_name = "multiple_1_src"
     tv_inpaint(
         input_image_path=f"./example_images/{image_name}.jpg",
         reference_image_path="./example_input_images/beach-1.jpg",

@@ -31,7 +31,8 @@ def get_downsizing_factor(image_path, max_dim):
     """Calculate the factor to downsize image so largest dimension is max_dim."""
     img = Image.open(image_path)
     width, height = img.size
-    return max_dim / max(width, height)
+    factor = max_dim / max(width, height)
+    return min(factor, 1.0) # If factor > 1.0, the image is already smaller than max_dim, so don't do anything.
 
 
 def downsize_image(image_path, downsized_path, max_dim):
