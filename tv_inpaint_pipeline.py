@@ -1,10 +1,10 @@
 """
 TV Inpaint Pipeline
-1. Downsize image for processing
+1. Downsize image for Florence detection
 2. Run Florence 2 open-vocab detection to find TV screen bbox
-3. Expand bbox into square, crop that region from downsized image
+3. Scale up bbox to original size, crop full-res region from original image
 4. Run Gemini Nano Banana to edit the TV screen
-5. Paste edited region back into the ORIGINAL full-scale image
+5. Paste edited region back into the original full-scale image
 """
 
 from dotenv import load_dotenv
@@ -23,20 +23,22 @@ from utils import (
     get_image_dimensions,
     xywh_to_cxcywh,
     paste_region,
+    scale_bbox,
 )
 
 load_dotenv()
 
 # ============ Configuration ============
-input_image_path = "./example_images/9_src.jpg"
+image_name = "99_src"
+input_image_path = f"./example_images/{image_name}.jpg"
 reference_image_path = "./example_input_images/beach-1.jpg"
 
 # Processing paths
-reference_image_downsized_path = "./example_processing/reference_image_downsized.jpg"
-downsized_image_path = "./example_processing/pipeline_downsized.jpg"
-region_image_path = "./example_processing/pipeline_region.jpg"
-inpaint_result_path = "./example_processing/pipeline_inpaint_result.png"
-output_image_path = "./example_output/pipeline_result.jpg"
+reference_image_downsized_path = "./example_processing/beach-1_downsized.jpg"
+downsized_image_path = f"./example_processing/{image_name}_downsized.jpg"
+region_image_path = f"./example_processing/{image_name}_region.jpg"
+inpaint_result_path = f"./example_processing/{image_name}_inpaint_result.png"
+output_image_path = f"./example_output/{image_name}_output.jpg"
 
 max_dimension = 800  # Working resolution for the pipeline
 bbox_expansion_factor = 1.0  # How much to expand the bbox
@@ -81,16 +83,23 @@ bbox = xywh_to_cxcywh(bbox_xywh)
 print(f"TV bbox (center coords): {bbox}")
 
 
-# ============ Step 3: Expand bbox 2x and crop region from downsized image ============
+# ============ Step 3: Scale up bbox and crop full-res region from original image ============
 print("=" * 50)
-print("Step 3: Expanding bbox and cropping region from downsized image...")
-img_width, img_height = get_image_dimensions(downsized_image_path)
-expanded_cx, expanded_cy, expanded_w, expanded_h = expand_bbox(
-    bbox, bbox_expansion_factor, img_width, img_height
-)
-print(f"Expanded region: cx={expanded_cx}, cy={expanded_cy}, w={expanded_w}, h={expanded_h}")
+print("Step 3: Scaling up bbox and cropping full-res region from original image...")
 
-crop_region(downsized_image_path, expanded_cx, expanded_cy, expanded_w, expanded_h, region_image_path)
+# Scale up bbox to original image coordinates
+bbox_original = scale_bbox(bbox, upsizing_factor)
+print(f"TV bbox (original scale): {bbox_original}")
+
+# Expand bbox on the original image
+orig_width, orig_height = get_image_dimensions(input_image_path)
+expanded_cx, expanded_cy, expanded_w, expanded_h = expand_bbox(
+    bbox_original, bbox_expansion_factor, orig_width, orig_height
+)
+print(f"Expanded region (original scale): cx={expanded_cx}, cy={expanded_cy}, w={expanded_w}, h={expanded_h}")
+
+# Crop from the ORIGINAL full-res image
+crop_region(input_image_path, expanded_cx, expanded_cy, expanded_w, expanded_h, region_image_path)
 
 
 # ============ Step 4: Nano Banana (Gemini image editing) ============
@@ -130,18 +139,12 @@ for part in response.candidates[0].content.parts:
         break
 
 
-# ============ Step 5: Paste edited region back into ORIGINAL full-scale image ============
+# ============ Step 5: Paste edited region back into original full-scale image ============
 print("=" * 50)
 print("Step 5: Pasting edited region back into original image...")
 
-# Scale up the bbox coordinates to original image size
-original_cx = expanded_cx * upsizing_factor
-original_cy = expanded_cy * upsizing_factor
-original_w = expanded_w * upsizing_factor
-original_h = expanded_h * upsizing_factor
-print(f"Original scale region: cx={original_cx:.1f}, cy={original_cy:.1f}, w={original_w:.1f}, h={original_h:.1f}")
-
-paste_region(input_image_path, inpaint_result_path, original_cx, original_cy, original_w, original_h, output_image_path)
+# expanded_cx/cy/w/h are already in original scale from Step 3
+paste_region(input_image_path, inpaint_result_path, expanded_cx, expanded_cy, expanded_w, expanded_h, output_image_path)
 print(f"Final result saved to: {output_image_path}")
 
 print("=" * 50)
