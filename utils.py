@@ -214,7 +214,7 @@ def paste_region(base_image_path, region_image_path, cx, cy, w, h, output_path):
 
 # ============ In-memory versions (no file I/O) ============
 
-def crop_region_pil(img, cx, cy, w, h):
+def crop_region_pil(img, cx, cy, w, h, verbose=False):
     """
     Crop a region from a PIL Image using center coords (cx, cy, w, h).
     Returns the cropped PIL Image.
@@ -224,11 +224,12 @@ def crop_region_pil(img, cx, cy, w, h):
     x2 = int(cx + w / 2)
     y2 = int(cy + h / 2)
     cropped = img.crop((x1, y1, x2, y2))
-    print(f"Cropped region ({int(w)}x{int(h)})")
+    if verbose:
+        print(f"Cropped region ({int(w)}x{int(h)})")
     return cropped
 
 
-def paste_region_pil(base_img, region_img, cx, cy, w, h):
+def paste_region_pil(base_img, region_img, cx, cy, w, h, verbose=False):
     """
     Paste a region onto a PIL Image at the specified location.
     The region is resized to (w, h) before pasting.
@@ -246,5 +247,6 @@ def paste_region_pil(base_img, region_img, cx, cy, w, h):
     
     # Paste the region onto the base image
     result.paste(region_resized, (x1, y1))
-    print(f"Pasted region at ({x1}, {y1}) with size ({int(w)}x{int(h)})")
+    if verbose:
+        print(f"Pasted region at ({x1}, {y1}) with size ({int(w)}x{int(h)})")
     return result
