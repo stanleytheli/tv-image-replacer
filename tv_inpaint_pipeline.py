@@ -19,34 +19,37 @@ from utils import (
     on_queue_update,
     downsize_image,
     expand_bbox,
-    crop_region,
-    get_image_dimensions,
     xywh_to_cxcywh,
-    paste_region,
     scale_bbox,
+    crop_region_pil,
+    paste_region_pil,
 )
 
 load_dotenv()
 
 # ============ Configuration ============
-image_name = "99_src"
+image_name = "1001_src"
 input_image_path = f"./example_images/{image_name}.jpg"
 reference_image_path = "./example_input_images/beach-1.jpg"
 
-# Processing paths
-reference_image_downsized_path = "./example_processing/beach-1_downsized.jpg"
+# Processing paths (only downsized images need to be saved for fal upload)
 downsized_image_path = f"./example_processing/{image_name}_downsized.jpg"
-region_image_path = f"./example_processing/{image_name}_region.jpg"
-inpaint_result_path = f"./example_processing/{image_name}_inpaint_result.png"
 output_image_path = f"./example_output/{image_name}_output.jpg"
 
 max_dimension = 800  # Working resolution for the pipeline
 bbox_expansion_factor = 1.0  # How much to expand the bbox
 
 
-# ============ Step 1: Downsize images for processing ============
+# ============ Step 1: Load images and downsize for Florence ============
 print("=" * 50)
-print("Step 1: Downsizing images for processing...")
+print("Step 1: Loading images and downsizing for Florence...")
+
+# Load original image as PIL
+original_img = Image.open(input_image_path)
+orig_width, orig_height = original_img.size
+print(f"Original image size: {orig_width}x{orig_height}")
+
+# Downsize and save for fal upload
 _, scale_factor = downsize_image(input_image_path, downsized_image_path, max_dimension)
 upsizing_factor = 1 / scale_factor
 print(f"Scale factor: {scale_factor:.4f}, will upscale by {upsizing_factor:.4f}x at the end")
@@ -54,8 +57,9 @@ print(f"Scale factor: {scale_factor:.4f}, will upscale by {upsizing_factor:.4f}x
 downsized_url = fal_client.upload_file(downsized_image_path)
 print(f"Uploaded downsized image: {downsized_url}")
 
-downsize_image(reference_image_path, reference_image_downsized_path, max_dimension)
-print(f"Downsized reference image saved to: {reference_image_downsized_path}")
+# Load reference image as PIL (no need to save)
+reference_img = Image.open(reference_image_path)
+print(f"Loaded reference image: {reference_img.size}")
 
 
 # ============ Step 2: Run Florence 2 for TV detection ============
@@ -92,14 +96,13 @@ bbox_original = scale_bbox(bbox, upsizing_factor)
 print(f"TV bbox (original scale): {bbox_original}")
 
 # Expand bbox on the original image
-orig_width, orig_height = get_image_dimensions(input_image_path)
 expanded_cx, expanded_cy, expanded_w, expanded_h = expand_bbox(
     bbox_original, bbox_expansion_factor, orig_width, orig_height
 )
 print(f"Expanded region (original scale): cx={expanded_cx}, cy={expanded_cy}, w={expanded_w}, h={expanded_h}")
 
-# Crop from the ORIGINAL full-res image
-crop_region(input_image_path, expanded_cx, expanded_cy, expanded_w, expanded_h, region_image_path)
+# Crop from the original image (in memory)
+region_img = crop_region_pil(original_img, expanded_cx, expanded_cy, expanded_w, expanded_h)
 
 
 # ============ Step 4: Nano Banana (Gemini image editing) ============
@@ -107,10 +110,6 @@ print("=" * 50)
 print("Step 4: Running Gemini Nano Banana...")
 
 client = genai.Client()
-
-# Load the region and reference images
-region_img = Image.open(region_image_path)
-reference_img = Image.open(reference_image_downsized_path)
 
 start_time = time.time()
 
@@ -129,13 +128,12 @@ response = client.models.generate_content(
 
 print(f"Nano Banana took {time.time() - start_time:.2f}s")
 
-# Save the generated image
+# Extract the generated image (keep in memory)
+inpaint_result_img = None
 for part in response.candidates[0].content.parts:
     if part.inline_data is not None:
-        result_img = Image.open(io.BytesIO(part.inline_data.data))
-        result_img.save(inpaint_result_path)
-        print(f"Saved inpaint result to: {inpaint_result_path}")
-        print(f"Inpaint result size: {result_img.size}")
+        inpaint_result_img = Image.open(io.BytesIO(part.inline_data.data))
+        print(f"Inpaint result size: {inpaint_result_img.size}")
         break
 
 
@@ -143,8 +141,9 @@ for part in response.candidates[0].content.parts:
 print("=" * 50)
 print("Step 5: Pasting edited region back into original image...")
 
-# expanded_cx/cy/w/h are already in original scale from Step 3
-paste_region(input_image_path, inpaint_result_path, expanded_cx, expanded_cy, expanded_w, expanded_h, output_image_path)
+# Paste in memory and save final result
+final_img = paste_region_pil(original_img, inpaint_result_img, expanded_cx, expanded_cy, expanded_w, expanded_h)
+final_img.save(output_image_path)
 print(f"Final result saved to: {output_image_path}")
 
 print("=" * 50)
