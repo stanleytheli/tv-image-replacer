@@ -2,6 +2,8 @@
 
 A pipeline that  detects TV screens in images and replaces their content with a reference image.
 
+![](before_after.jpg)
+
 ## Usage
 
 ```bash
@@ -36,6 +38,16 @@ For images with multiple TVs, steps 3-4 repeat for each detection.
 - `--verbose` — Show detailed progress (optional)
 
 Output files are named `{original}_edited.{ext}`.
+
+## Examples
+
+![](example_images/9_src.jpg)
+![](example_output/9_src_edited.jpg)
+![](example_images/398_src.jpg)
+![](example_output/398_src_edited.jpg)
+
+![](example_images/multiple_1_src.jpg)
+![](example_output/multiple_1_src_edited.jpg)
 
 ## Design Decisions
 
